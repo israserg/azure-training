@@ -1,0 +1,5 @@
+# cp terraform.tfvars.example terraform.tfvars   (terraform.tfvars is git-ignored)
+admin_cidr = "203.0.113.10/32" # your IP: curl -s https://ifconfig.me
+
+# vm_enabled  = true
+# nap_enabled = false

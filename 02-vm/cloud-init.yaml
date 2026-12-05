@@ -1,0 +1,12 @@
+#cloud-config
+# Passed as "custom data" (Azure's equivalent of EC2 user data). Runs once on first boot.
+package_update: true
+packages:
+  - nginx
+write_files:
+  - path: /var/www/html/index.html
+    content: |
+      <h1>Hello from an Azure VM</h1>
+runcmd:
+  - echo "<p>host: $(hostname)</p>" >> /var/www/html/index.html
+  - systemctl enable --now nginx

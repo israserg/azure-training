@@ -1,0 +1,11 @@
+# ≈ EC2NodeClass on AWS: HOW to build a node (image, OS disk, subnet).
+# apiVersion per AKS docs (checked 2026-12-05). Confirm on the live cluster:
+#   kubectl api-resources | grep -i karpenter
+#   kubectl explain aksnodeclass.spec.imageFamily
+apiVersion: karpenter.azure.com/v1beta1
+kind: AKSNodeClass
+metadata:
+  name: training
+spec:
+  imageFamily: Ubuntu        # verify allowed values with kubectl explain (e.g. Ubuntu / AzureLinux)
+  osDiskSizeGB: 64

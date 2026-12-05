@@ -1,0 +1,42 @@
+# Karpenter NodePool: WHICH nodes NAP may create. Same API as on EKS (karpenter.sh/v1).
+# Constrained hard because the free subscription has only 4 regional vCPUs and restricted sizes.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: training
+spec:
+  limits:
+    cpu: "2"                   # system node (2) + max 1 NAP node (2) = 4 = regional quota
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 1m       # short so you can watch scale-down during the exercise
+    budgets:
+      - nodes: "100%"
+  template:
+    metadata:
+      labels:
+        kubernetes.azure.com/mode: user
+        kubernetes.azure.com/ebpf-dataplane: cilium   # per AKS docs: lets Karpenter account for the Cilium DaemonSet
+    spec:
+      expireAfter: Never
+      requirements:
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64"]
+        - key: kubernetes.io/os
+          operator: In
+          values: ["linux"]
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: ["on-demand"]  # try ["spot","on-demand"] later; free subs often have 0 Spot quota
+        - key: karpenter.azure.com/sku-name
+          operator: In
+          values: ["Standard_B2s_v2", "Standard_D2s_v5"]   # both verified available in swedencentral for this sub
+      startupTaints:
+        - key: node.cilium.io/agent-not-ready
+          effect: NoExecute
+          value: "true"
+      nodeClassRef:
+        group: karpenter.azure.com
+        kind: AKSNodeClass
+        name: training

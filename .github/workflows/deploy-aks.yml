@@ -1,0 +1,127 @@
+name: Build and deploy to AKS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "03-aks/app/**"
+      - "03-aks/k8s/**"
+      - ".github/workflows/deploy-aks.yml"
+
+# id-token: write lets the job request a GitHub OIDC token (exchanged for an Azure token).
+permissions:
+  id-token: write
+  contents: read
+
+# One deployment at a time; a newer push cancels nothing that's mid-deploy.
+concurrency:
+  group: deploy-aks
+  cancel-in-progress: false
+
+env:
+  ACR_NAME: acrtraining42df89
+  AKS_RG: rg-training-tf
+  AKS_NAME: aks-training
+  IMAGE_REPOSITORY: hello-web
+
+jobs:
+  build-deploy:
+    # ARC runner scale set on the EKS cluster (eks-arc/arc-azure.tf). Docker-in-Docker, no AWS rights.
+    runs-on: arc-azure
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set version
+        run: echo "IMAGE_VERSION=1.0.${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      # The ARC runner image is minimal; azure/login needs the az CLI.
+      # (A custom runner image with az preinstalled would save ~1 min per run.)
+      - name: Install Azure CLI
+        run: |
+          if ! command -v az >/dev/null; then
+            curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
+          fi
+          az version -o tsv --query '"azure-cli"'
+
+      - name: Build image
+        run: docker build -t "$IMAGE_REPOSITORY:test" --build-arg APP_VERSION="$IMAGE_VERSION" 03-aks/app/
+
+      # Same read-only settings as the Deployment, so a filesystem problem fails here, not in AKS.
+      # With Docker-in-Docker the published port is on the dind sidecar, reachable as localhost
+      # because both containers share the pod network.
+      - name: Test the container
+        run: |
+          docker run -d --name test-app --read-only --tmpfs /tmp -p 8080:8080 "$IMAGE_REPOSITORY:test"
+          for i in $(seq 1 10); do
+            if curl -fs http://localhost:8080/healthz | grep -q "$IMAGE_VERSION"; then
+              echo "Test passed: /healthz reports $IMAGE_VERSION"
+              docker rm -f test-app
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Test failed"
+          docker logs test-app
+          docker rm -f test-app
+          exit 1
+
+      # OIDC login: no secret. Values are GitHub repo *variables* (terraform output in 04-terraform/foundation).
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Push image to ACR
+        run: |
+          az acr login -n "$ACR_NAME"
+          IMAGE="$ACR_NAME.azurecr.io/$IMAGE_REPOSITORY:$IMAGE_VERSION"
+          docker tag "$IMAGE_REPOSITORY:test" "$IMAGE"
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Get AKS credentials
+        run: az aks get-credentials -g "$AKS_RG" -n "$AKS_NAME" --overwrite-existing
+
+      - name: Deploy
+        run: |
+          sed "s#\${IMAGE}#$IMAGE#" 03-aks/k8s/deployment.yaml | kubectl apply -f -
+          kubectl apply -f 03-aks/k8s/service.yaml
+          kubectl rollout status deploy/hello-web --timeout=180s
+
+      - name: Smoke test through the load balancer
+        run: |
+          for i in $(seq 1 30); do
+            LB_IP=$(kubectl get svc hello-web -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+            [ -n "$LB_IP" ] && break
+            sleep 5
+          done
+          echo "Load balancer IP: $LB_IP"
+          for i in $(seq 1 12); do
+            if curl -fs "http://$LB_IP/healthz" | grep -q "$IMAGE_VERSION"; then
+              echo "Deployed version $IMAGE_VERSION is live"
+              echo "LB_IP=$LB_IP" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Smoke test failed"; kubectl get pods -o wide; exit 1
+
+      - name: Summary
+        run: |
+          {
+            echo "## Deployed to AKS"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Image | \`$IMAGE\` |"
+            echo "| Cluster | \`$AKS_NAME\` in \`$AKS_RG\` |"
+            echo "| URL | http://$LB_IP/ |"
+            echo "| Runner | ARC on EKS (\`arc-azure\`), login via GitHub OIDC → Entra ID |"
+          } >> "$GITHUB_STEP_SUMMARY"

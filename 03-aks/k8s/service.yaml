@@ -1,0 +1,13 @@
+# type LoadBalancer -> AKS cloud controller creates a rule on the cluster's Azure Standard
+# Load Balancer + a public IP in the MC_* resource group (like the AWS LB controller / in-tree CLB on EKS)
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello-web
+spec:
+  type: LoadBalancer
+  selector:
+    app: hello-web
+  ports:
+    - port: 80
+      targetPort: 8080
