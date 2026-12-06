@@ -99,6 +99,7 @@ Then change something in `03-aks/app/app.py`, commit, push → it deploys automa
 | `AADSTS70021` / audience error | audience must be `api://AzureADTokenExchange` |
 | `Unable to get ACTIONS_ID_TOKEN_REQUEST_URL` | Missing `permissions: id-token: write` |
 | `sudo: command not found` in "Install Azure CLI" | Runner image lacks sudo — I haven't verified the ARC image on this; switch to a custom runner image or `pip install azure-cli` |
+| `namespaces "arc-runners" not found` from `kubectl apply` | kubectl inside a pod uses the pod's namespace when the kubeconfig sets none. The workflow now sets `K8S_NAMESPACE=hello` explicitly. Hit on 2026-12-06 |
 | `AuthorizationFailed` on push / get-credentials | Role assignment not yet propagated (wait 2–5 min, re-run) or infra applied with `github_ci_enabled = false` |
 | `ErrImagePull 401` in AKS | kubelet AcrPull, not CI — see phase 4 step 5 |
 

@@ -23,6 +23,7 @@ env:
   ACR_NAME: acrtraining42df89
   AKS_RG: rg-training-tf
   AKS_NAME: aks-training
+  K8S_NAMESPACE: hello
   IMAGE_REPOSITORY: hello-web
 
 jobs:
@@ -86,8 +87,14 @@ jobs:
       - name: Set up kubectl
         uses: azure/setup-kubectl@v4
 
-      - name: Get AKS credentials
-        run: az aks get-credentials -g "$AKS_RG" -n "$AKS_NAME" --overwrite-existing
+      # Set the namespace EXPLICITLY in the kubeconfig context. If it is unset and kubectl runs inside
+      # a pod (as this ARC runner does), kubectl falls back to the POD's namespace (arc-runners),
+      # which does not exist on AKS.
+      - name: Get AKS credentials and select namespace
+        run: |
+          az aks get-credentials -g "$AKS_RG" -n "$AKS_NAME" --overwrite-existing
+          kubectl create namespace "$K8S_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+          kubectl config set-context --current --namespace="$K8S_NAMESPACE"
 
       - name: Deploy
         run: |
@@ -121,7 +128,7 @@ jobs:
             echo "| | |"
             echo "|---|---|"
             echo "| Image | \`$IMAGE\` |"
-            echo "| Cluster | \`$AKS_NAME\` in \`$AKS_RG\` |"
+            echo "| Cluster | \`$AKS_NAME\` in \`$AKS_RG\`, namespace \`$K8S_NAMESPACE\` |"
             echo "| URL | http://$LB_IP/ |"
             echo "| Runner | ARC on EKS (\`arc-azure\`), login via GitHub OIDC → Entra ID |"
           } >> "$GITHUB_STEP_SUMMARY"
