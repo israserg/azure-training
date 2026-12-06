@@ -7,7 +7,7 @@ git push (03-aks/app/**)
               ├─ docker build + test
               ├─ azure/login: GitHub OIDC token ──► Entra ID
               │     federated credential on id-github-ci (rg-training-ci, 04-terraform/foundation)
-              │     trusts ONLY  repo:israserg/azure-training:ref:refs/heads/main
+              │     trusts ONLY  repo:israserg@<owner-id>/azure-training@<repo-id>:ref:refs/heads/main
               │     ◄── Azure access token (~1 h)
               ├─ az acr login + docker push        (AcrPush on acrtraining42df89)
               ├─ az aks get-credentials + kubectl  (AKS Cluster User Role on aks-training)
@@ -32,6 +32,8 @@ Files: [../04-terraform/foundation/main.tf](../04-terraform/foundation/main.tf) 
 to an existing repo) → run.
 
 ## 1. Foundation: CI identity (once, keep it)
+GitHub's OIDC subject contains numeric IDs, so `foundation/terraform.tfvars` needs two values (not secret):
+`gh api repos/israserg/azure-training --jq '.id, .owner.id'` → repo ID, owner ID. The first `azure/login` failure also prints them in its subject.
 ```bash
 source ~/work/azure-training/env.sh
 cd ~/work/azure-training/04-terraform/foundation
@@ -93,7 +95,7 @@ Then change something in `03-aks/app/app.py`, commit, push → it deploys automa
 | Symptom | Cause / fix |
 |---|---|
 | Job stays "Queued" | Scale set not registered: check listener pod logs in `arc-systems`; label must be exactly `arc-azure` |
-| `AADSTS700213: No matching federated identity record found` | Subject mismatch. Error shows the presented subject — compare with `terraform output federated_subject` (branch? repo name case?) |
+| `AADSTS700213: No matching federated identity record found` | Subject mismatch. The error and the `azure/login` log print the presented subject — compare with `terraform output federated_subject`. **GitHub now issues subjects with immutable IDs** (`repo:owner@OWNER_ID/repo@REPO_ID:ref:…`); put the IDs in `foundation/terraform.tfvars` (`github_owner_id`, `github_repo_id`) and `terraform apply`. Hit on 2026-12-06 |
 | `AADSTS70021` / audience error | audience must be `api://AzureADTokenExchange` |
 | `Unable to get ACTIONS_ID_TOKEN_REQUEST_URL` | Missing `permissions: id-token: write` |
 | `sudo: command not found` in "Install Azure CLI" | Runner image lacks sudo — I haven't verified the ARC image on this; switch to a custom runner image or `pip install azure-cli` |

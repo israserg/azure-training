@@ -21,6 +21,20 @@ variable "github_branch" {
   default = "main"
 }
 
+# GitHub now issues subjects with immutable numeric IDs:
+#   repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/<branch>
+# Protects against name takeover (repo deleted/renamed, someone re-registers the name).
+# IDs are not secret. Find them in the AADSTS700213 error, or:  gh api repos/OWNER/REPO --jq '.id, .owner.id'
+variable "github_owner_id" {
+  description = "Numeric GitHub owner (user/org) ID"
+  type        = string
+}
+
+variable "github_repo_id" {
+  description = "Numeric GitHub repository ID"
+  type        = string
+}
+
 resource "azurerm_resource_group" "ci" {
   name     = "rg-training-ci"
   location = var.location
@@ -37,14 +51,19 @@ resource "azurerm_user_assigned_identity" "github_ci" {
 # Trust: "a GitHub OIDC token whose subject is exactly this repo + branch may act as this identity".
 # ≈ AWS IAM role trust policy with token.actions.githubusercontent.com:sub condition.
 # Subject must match EXACTLY (no wildcards in Entra ID). Other triggers produce other subjects:
-#   pull_request            → repo:OWNER/REPO:pull_request
-#   job with `environment:` → repo:OWNER/REPO:environment:NAME
+#   pull_request            → repo:OWNER@OID/REPO@RID:pull_request
+#   job with `environment:` → repo:OWNER@OID/REPO@RID:environment:NAME
+locals {
+  owner = split("/", var.github_repo)[0]
+  repo  = split("/", var.github_repo)[1]
+}
+
 resource "azurerm_federated_identity_credential" "github_main" {
   name                      = "github-${replace(var.github_repo, "/", "-")}-${var.github_branch}"
   user_assigned_identity_id = azurerm_user_assigned_identity.github_ci.id
   issuer                    = "https://token.actions.githubusercontent.com"
   audience                  = ["api://AzureADTokenExchange"]
-  subject                   = "repo:${var.github_repo}:ref:refs/heads/${var.github_branch}"
+  subject                   = "repo:${local.owner}@${var.github_owner_id}/${local.repo}@${var.github_repo_id}:ref:refs/heads/${var.github_branch}"
 }
 
 data "azurerm_client_config" "current" {}
